@@ -119,10 +119,10 @@ def read_pane(pane, lines):
     if not PANE_RE.match(pane):
         raise ValueError("bad pane id")
     lines = max(20, min(int(lines), 2000))
-    try:
-        return herdr("agent", "read", pane, "--source", "recent", "--lines", str(lines), "--format", "text")
-    except HerdrError:
-        return herdr("pane", "read", pane, "--lines", str(lines))
+    # Only the on-screen text. herdr's default "recent" source captures an idle
+    # full-screen agent's history by scrolling it, which makes every attached
+    # herdr client showing that tab jump; polling it every second is unusable.
+    return herdr("pane", "read", pane, "--source", "visible", "--format", "text")
 
 
 def prompt(pane, text):
