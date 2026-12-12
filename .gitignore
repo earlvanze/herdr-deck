@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+.env
+env
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+android/local.properties
+*.apk
+*.png
+!docs/*.png
+*.iml
+.idea/

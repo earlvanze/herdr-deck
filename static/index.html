@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0e13">
+<link rel="manifest" href="manifest.webmanifest">
+<title>herdr deck</title>
+<style>
+  :root {
+    --bg: #0b0e13; --panel: #131821; --line: #232b38; --text: #e8edf4; --muted: #8b97a8;
+    --idle: #65d69a; --working: #42c8e8; --blocked: #f0b85a; --done: #b49cff; --err: #ff6b6b;
+    --mono: ui-monospace, "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  button { background: #1b2230; border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; cursor: pointer; }
+  button:hover { border-color: #3a4658; }
+  button:active { transform: translateY(1px); }
+  button.primary { background: #1f6feb; border-color: #1f6feb; }
+  button.danger { color: var(--err); }
+  .app { display: grid; grid-template-columns: 280px 1fr; height: 100dvh; }
+  aside { border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; }
+  .brand { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+  .brand b { font-size: 16px; letter-spacing: .02em; }
+  .summary { color: var(--muted); font-size: 12px; }
+  .tabs { overflow-y: auto; flex: 1; padding: 6px; }
+  .tab { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; gap: 10px; align-items: center; width: 100%;
+    text-align: left; background: transparent; border: 1px solid transparent; border-radius: 8px; padding: 9px 10px; margin-bottom: 2px; }
+  .tab.active { background: var(--panel); border-color: var(--line); }
+  .tab .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); }
+  .tab .label { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tab .title { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tab .kind { color: var(--muted); font-size: 11px; font-family: var(--mono); }
+  .s-idle { background: var(--idle) !important; } .s-working { background: var(--working) !important; animation: pulse 1.2s infinite; }
+  .s-blocked { background: var(--blocked) !important; } .s-done { background: var(--done) !important; }
+  @keyframes pulse { 50% { opacity: .35; } }
+  .new { padding: 10px; border-top: 1px solid var(--line); display: grid; gap: 6px; }
+  .new .row { display: flex; gap: 6px; min-width: 0; }
+  .new .row > * { min-width: 0; }
+  .new select { flex: 0 0 96px; }
+  .new button { flex: 0 0 auto; }
+  .new input, .new select { flex: 1; min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; }
+  main { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+  header { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  header .name { font-weight: 700; font-size: 17px; }
+  header .meta { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+  .badge { font-size: 12px; padding: 2px 8px; border-radius: 99px; background: var(--panel); border: 1px solid var(--line); }
+  #out { flex: 1; overflow: auto; margin: 0; padding: 12px 14px; font: 13px/1.35 var(--mono); white-space: pre-wrap; word-break: break-word; }
+  .keys { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 14px; border-top: 1px solid var(--line); }
+  .keys button { padding: 6px 10px; font-size: 13px; font-family: var(--mono); }
+  .composer { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; padding: 10px 14px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
+  textarea { resize: none; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; min-height: 46px; max-height: 40vh; }
+  #mic { width: 52px; border-radius: 50%; font-size: 20px; }
+  #mic.on { background: var(--err); border-color: var(--err); animation: pulse 1s infinite; }
+  #heard { color: var(--muted); font-size: 12px; padding: 0 14px 6px; min-height: 18px; }
+  .toast { position: fixed; right: 14px; bottom: 90px; background: #2a1518; border: 1px solid var(--err); color: #ffd7d7;
+    padding: 10px 14px; border-radius: 10px; max-width: 70vw; display: none; white-space: pre-wrap; }
+  .gate { position: fixed; inset: 0; display: grid; place-items: center; background: var(--bg); }
+  .gate form { display: grid; gap: 10px; width: min(420px, 90vw); }
+  .gate input { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
+  .menu { display: none; }
+  label.toggle { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+  @media (max-width: 760px) {
+    .app { grid-template-columns: 1fr; }
+    aside { position: fixed; inset: 0 25% 0 0; z-index: 5; background: var(--bg); transform: translateX(-102%); transition: transform .18s; }
+    aside.open { transform: none; box-shadow: 0 0 0 100vmax rgba(0,0,0,.5); }
+    .menu { display: inline-block; }
+  }
+</style>
+</head>
+<body>
+<div class="gate" id="gate" hidden>
+  <form id="gateForm">
+    <b>herdr deck</b>
+    <input id="tokenInput" type="password" placeholder="Access token" autocomplete="current-password">
+    <button class="primary">Unlock</button>
+  </form>
+</div>
+
+<div class="app" id="app" hidden>
+  <aside id="side">
+    <div class="brand"><b>herdr deck</b><span class="summary" id="summary"></span></div>
+    <div class="tabs" id="tabs"></div>
+    <div class="new">
+      <div class="row">
+        <select id="newKind"><option value="claude">Claude</option><option value="codex">Codex</option></select>
+        <input id="newLabel" placeholder="tab name">
+      </div>
+      <div class="row">
+        <input id="newCwd" placeholder="folder (default home)">
+        <button class="primary" id="newBtn">New</button>
+      </div>
+      <label class="toggle"><input type="checkbox" id="speakDone" checked> Speak when agents finish or need approval</label>
+    </div>
+  </aside>
+  <main>
+    <header>
+      <button class="menu" id="menuBtn">☰</button>
+      <span class="name" id="curName">Select a tab</span>
+      <span class="badge" id="curStatus"></span>
+      <span class="meta" id="curMeta"></span>
+      <button id="focusBtn" title="Focus in herdr">Focus</button>
+    </header>
+    <pre id="out"></pre>
+    <div class="keys" id="keys"></div>
+    <div id="heard"></div>
+    <div class="composer">
+      <button id="mic" title="Hold or tap to talk (Alt+M)">🎙</button>
+      <textarea id="input" rows="1" placeholder="Message the selected agent. Voice: “tell taxes …”, “switch to lofty”, “status”, “press escape”"></textarea>
+      <button class="primary" id="send">Send</button>
+    </div>
+  </main>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const KEYS = [["Enter","enter"],["Esc","esc"],["Ctrl-C","ctrl-c"],["↑","up"],["↓","down"],["Tab","tab"],
+  ["⇧Tab","shift-tab"],["1","1"],["2","2"],["3","3"],["y","y"],["n","n"]];
+let token = localStorage.getItem("herdrDeckToken") || "";
+let tabs = [], current = null, lastStatus = {}, readTimer = null, stuckBottom = true;
+
+if (location.hash.startsWith("#token=")) {
+  token = decodeURIComponent(location.hash.slice(7));
+  localStorage.setItem("herdrDeckToken", token);
+  history.replaceState(null, "", location.pathname);
+}
+
+async function api(path, body) {
+  const res = await fetch(path, {
+    method: body ? "POST" : "GET",
+    headers: { "Authorization": "Bearer " + token, ...(body ? { "Content-Type": "application/json" } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (res.status === 401) { showGate(); throw new Error("unauthorized"); }
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+
+function toast(msg) {
+  const t = $("toast"); t.textContent = msg; t.style.display = "block";
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => t.style.display = "none", 6000);
+}
+
+function speak(text) {
+  if (!("speechSynthesis" in window)) return;
+  const u = new SpeechSynthesisUtterance(text); u.rate = 1.08; speechSynthesis.speak(u);
+}
+
+function showGate() { $("app").hidden = true; $("gate").hidden = false; $("tokenInput").focus(); }
+$("gateForm").onsubmit = (e) => {
+  e.preventDefault(); token = $("tokenInput").value.trim();
+  localStorage.setItem("herdrDeckToken", token); boot();
+};
+
+function statusClass(s) { return "s-" + (s || "unknown"); }
+
+function renderTabs() {
+  const box = $("tabs"); box.innerHTML = "";
+  const counts = {};
+  for (const t of tabs) {
+    counts[t.status] = (counts[t.status] || 0) + 1;
+    const b = document.createElement("button");
+    b.className = "tab" + (current && current.tab_id === t.tab_id ? " active" : "");
+    b.innerHTML = `<span class="dot ${statusClass(t.status)}"></span>
+      <span><div class="label"></div><div class="title"></div></span><span class="kind"></span>`;
+    b.querySelector(".label").textContent = t.label;
+    b.querySelector(".title").textContent = t.title || t.cwd || "";
+    b.querySelector(".kind").textContent = t.agent || "sh";
+    b.onclick = () => { select(t.tab_id); $("side").classList.remove("open"); };
+    box.appendChild(b);
+  }
+  $("summary").textContent = ["working","blocked","idle","done"].filter(k => counts[k]).map(k => `${counts[k]} ${k}`).join(" · ");
+}
+
+function renderHeader() {
+  if (!current) return;
+  $("curName").textContent = current.label;
+  $("curStatus").textContent = current.status;
+  $("curStatus").className = "badge";
+  $("curMeta").textContent = [current.agent, current.pane_id, current.title].filter(Boolean).join(" · ");
+}
+
+async function refreshState() {
+  try {
+    const data = await api("/api/state");
+    tabs = data.tabs;
+    for (const t of tabs) {
+      const prev = lastStatus[t.tab_id];
+      if (prev && prev !== t.status && $("speakDone").checked) {
+        if (prev === "working" && (t.status === "idle" || t.status === "done")) speak(`${t.label} finished`);
+        if (t.status === "blocked") speak(`${t.label} needs approval`);
+      }
+      lastStatus[t.tab_id] = t.status;
+    }
+    if (current) current = tabs.find(t => t.tab_id === current.tab_id) || null;
+    if (!current && tabs.length) {
+      const saved = localStorage.getItem("herdrDeckTab");
+      current = tabs.find(t => t.tab_id === saved) || tabs.find(t => t.agent) || tabs[0];
+    }
+    renderTabs(); renderHeader();
+  } catch (e) { if (e.message !== "unauthorized") toast(e.message); }
+}
+
+async function refreshRead() {
+  if (!current || !current.pane_id || document.hidden) return;
+  try {
+    const { text } = await api(`/api/read?pane=${encodeURIComponent(current.pane_id)}&lines=400`);
+    const out = $("out");
+    if (out.textContent !== text) {
+      out.textContent = text;
+      if (stuckBottom) out.scrollTop = out.scrollHeight;
+    }
+  } catch (e) { /* pane may be mid-transition */ }
+}
+
+$("out").addEventListener("scroll", () => {
+  const o = $("out"); stuckBottom = o.scrollHeight - o.scrollTop - o.clientHeight < 40;
+});
+
+function select(tabId) {
+  current = tabs.find(t => t.tab_id === tabId) || current;
+  localStorage.setItem("herdrDeckTab", tabId);
+  stuckBottom = true; $("out").textContent = "";
+  renderTabs(); renderHeader(); refreshRead();
+}
+
+function findTab(name) {
+  const n = name.toLowerCase().replace(/[^a-z0-9 ]/g, "").trim();
+  if (!n) return null;
+  return tabs.find(t => t.label.toLowerCase() === n)
+    || tabs.find(t => (t.name || "").toLowerCase() === n.replace(/ /g, "-"))
+    || tabs.find(t => t.label.toLowerCase().startsWith(n))
+    || tabs.find(t => n.includes(t.label.toLowerCase()))
+    || tabs.find(t => (t.title || "").toLowerCase().includes(n));
+}
+
+async function sendPrompt(tab, text) {
+  if (!tab || !tab.pane_id) return toast("No pane selected");
+  text = text.trim(); if (!text) return;
+  try {
+    if (tab.agent) await api("/api/prompt", { pane: tab.pane_id, text });
+    else await api("/api/text", { pane: tab.pane_id, text, enter: true });
+    $("heard").textContent = `→ ${tab.label}: ${text}`;
+    stuckBottom = true; setTimeout(refreshRead, 400); setTimeout(refreshState, 800);
+  } catch (e) { toast(e.message); }
+}
+
+async function sendKeys(keys) {
+  if (!current) return;
+  try { await api("/api/keys", { pane: current.pane_id, keys }); setTimeout(refreshRead, 250); }
+  catch (e) { toast(e.message); }
+}
+
+const SPOKEN_KEYS = { "enter": "enter", "escape": "esc", "cancel": "esc", "interrupt": "ctrl-c", "control c": "ctrl-c",
+  "up": "up", "down": "down", "tab": "tab", "yes": "y", "no": "n", "one": "1", "two": "2", "three": "3",
+  "option one": "1", "option two": "2", "option three": "3", "shift tab": "shift-tab" };
+
+// Deterministic voice grammar; anything else is dictated to the selected agent.
+async function handleUtterance(raw) {
+  const text = raw.trim(); const lower = text.toLowerCase().replace(/[.!?]$/, "");
+  let m;
+  if ((m = lower.match(/^(?:switch to|open|go to|show) (.+)$/))) {
+    const t = findTab(m[1]); if (t) { select(t.tab_id); speak(t.label); } else speak(`no tab ${m[1]}`); return;
+  }
+  if ((m = text.match(/^(?:tell|ask|send to) ([\w -]+?)(?: to|,|:)\s+(.+)$/i))) {
+    const t = findTab(m[1]); if (t) return sendPrompt(t, m[2]); speak(`no tab ${m[1]}`); return;
+  }
+  if ((m = lower.match(/^press (.+)$/))) {
+    const key = SPOKEN_KEYS[m[1].trim()]; if (key) return sendKeys([key]); speak(`unknown key ${m[1]}`); return;
+  }
+  if ((m = lower.match(/^new (claude|codex)(?: tab| session)?(?: (?:called|named))? ?(.*)$/))) {
+    return createSession(m[1], m[2] || "", "");
+  }
+  if (/^(status|what'?s running|summary)$/.test(lower)) {
+    const working = tabs.filter(t => t.status === "working").map(t => t.label);
+    const blocked = tabs.filter(t => t.status === "blocked").map(t => t.label);
+    speak(`${working.length} working${working.length ? ": " + working.join(", ") : ""}. `
+      + (blocked.length ? `${blocked.length} need approval: ${blocked.join(", ")}.` : "None blocked."));
+    return;
+  }
+  if (/^(read (it|that|back)|read last)$/.test(lower)) {
+    const lines = $("out").textContent.trim().split("\n").filter(l => l.trim()).slice(-6).join(". ");
+    speak(lines.slice(-600)); return;
+  }
+  $("input").value = text; $("input").focus();
+  if ($("autoSend") && $("autoSend").checked) return sendPrompt(current, text);
+}
+
+async function createSession(kind, label, cwd) {
+  try {
+    toast(`Starting ${kind}…`);
+    const r = await api("/api/new", { kind, label: label.trim(), cwd: cwd.trim() });
+    await refreshState(); const t = tabs.find(x => x.pane_id === r.result.pane_id);
+    if (t) select(t.tab_id);
+    speak(`${kind} ${r.result.name} ready`); $("toast").style.display = "none";
+  } catch (e) { toast(e.message); }
+}
+
+// Speech recognition (Chrome/Android, Edge, Safari): tap to start, tap again to stop.
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null, listening = false, finalText = "";
+function startListening() {
+  if (!SR) return toast("Speech recognition is not available in this browser; use Chrome.");
+  rec = new SR(); rec.lang = navigator.language || "en-US"; rec.interimResults = true; rec.continuous = false;
+  finalText = "";
+  rec.onresult = (e) => {
+    let interim = "";
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      if (e.results[i].isFinal) finalText += e.results[i][0].transcript; else interim += e.results[i][0].transcript;
+    }
+    $("heard").textContent = "🎙 " + (finalText + interim);
+  };
+  rec.onerror = (e) => { if (e.error !== "no-speech" && e.error !== "aborted") toast("Mic: " + e.error); };
+  rec.onend = () => { listening = false; $("mic").classList.remove("on"); if (finalText.trim()) handleUtterance(finalText); };
+  rec.start(); listening = true; $("mic").classList.add("on");
+}
+$("mic").onclick = () => listening ? rec.stop() : startListening();
+
+$("send").onclick = () => { const v = $("input").value; $("input").value = ""; autosize(); handleTyped(v); };
+function handleTyped(v) {
+  if (/^\/(switch|tell|press|new|status)\b/i.test(v)) return handleUtterance(v.slice(1));
+  return sendPrompt(current, v);
+}
+function autosize() { const i = $("input"); i.style.height = "auto"; i.style.height = Math.min(i.scrollHeight, innerHeight * .4) + "px"; }
+$("input").addEventListener("input", autosize);
+$("input").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("send").click(); }
+});
+document.addEventListener("keydown", (e) => {
+  if (e.altKey && e.key.toLowerCase() === "m") { e.preventDefault(); $("mic").click(); }
+  if (e.altKey && /^[1-9]$/.test(e.key)) { const t = tabs[+e.key - 1]; if (t) select(t.tab_id); }
+});
+$("focusBtn").onclick = async () => { if (current) try { await api("/api/focus", { pane: current.pane_id }); } catch (e) { toast(e.message); } };
+$("menuBtn").onclick = () => $("side").classList.toggle("open");
+$("newBtn").onclick = () => createSession($("newKind").value, $("newLabel").value, $("newCwd").value);
+for (const [label, key] of KEYS) {
+  const b = document.createElement("button"); b.textContent = label; b.onclick = () => sendKeys([key]); $("keys").appendChild(b);
+}
+{
+  const l = document.createElement("label"); l.className = "toggle";
+  l.innerHTML = `<input type="checkbox" id="autoSend"> send voice immediately`;
+  $("keys").appendChild(l);
+  $("autoSend").checked = localStorage.getItem("herdrDeckAutoSend") === "1";
+  $("autoSend").onchange = () => localStorage.setItem("herdrDeckAutoSend", $("autoSend").checked ? "1" : "0");
+}
+$("speakDone").checked = localStorage.getItem("herdrDeckSpeak") !== "0";
+$("speakDone").onchange = () => localStorage.setItem("herdrDeckSpeak", $("speakDone").checked ? "1" : "0");
+
+async function boot() {
+  if (!token) return showGate();
+  try { const p = await (await fetch("/api/ping", { headers: { Authorization: "Bearer " + token } })).json();
+    if (!p.auth) return showGate(); } catch { return toast("Server unreachable"); }
+  $("gate").hidden = true; $("app").hidden = false;
+  await refreshState(); refreshRead();
+  clearInterval(boot.s); clearInterval(boot.r);
+  boot.s = setInterval(refreshState, 2500); boot.r = setInterval(refreshRead, 1200);
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { refreshState(); refreshRead(); } });
+boot();
+</script>
+</body>
+</html>
