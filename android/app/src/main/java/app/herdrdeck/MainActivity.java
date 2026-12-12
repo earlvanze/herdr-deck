@@ -51,7 +51,6 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 public class MainActivity extends Activity {
-    static final String DEFAULT_URL = "";
     static final String ACTION_COMPANION_INPUT = "app.herdrdeck.action.COMPANION_INPUT";
     private static final int BG = 0xFF0B0E13;
     private static final int PANEL = 0xFF131821;
@@ -68,6 +67,9 @@ public class MainActivity extends Activity {
     private final ExecutorService actions = Executors.newSingleThreadExecutor();
     private SharedPreferences prefs;
     private DeckApi api;
+    private List<HostProfile> hosts = new ArrayList<>();
+    private HostProfile activeHost;
+    private Button hostButton;
 
     private List<DeckTab> tabs = new ArrayList<>();
     private final Map<String, String> lastStatus = new HashMap<>();
@@ -80,6 +82,7 @@ public class MainActivity extends Activity {
     private long toastUntil;
     private boolean listening;
     private boolean resumed;
+    private boolean pausedOnce;
 
     private LinearLayout tabStrip;
     private TextView outputView;
@@ -105,17 +108,17 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         prefs = getSharedPreferences("deck", MODE_PRIVATE);
+        loadHosts();
         absorbProvisioning(getIntent());
-        api = new DeckApi(prefs.getString("url", DEFAULT_URL), prefs.getString("token", ""));
-        selectedTabId = prefs.getString("selectedTab", null);
         setContentView(buildUi());
+        activateHost(activeHost, false);
         displayManager = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
         displayManager.registerDisplayListener(displayListener, main);
         tts = new TextToSpeech(this, status -> ttsReady = status == TextToSpeech.SUCCESS);
         registerReceiver(touchbarReceiver, new IntentFilter(ACTION_COMPANION_INPUT), Context.RECEIVER_EXPORTED);
         poller.scheduleWithFixedDelay(this::pollState, 0, 2500, TimeUnit.MILLISECONDS);
         poller.scheduleWithFixedDelay(this::pollOutput, 400, 1200, TimeUnit.MILLISECONDS);
-        if (!api.configured()) main.post(this::showSettings);
+        if (activeHost == null || !api.configured()) main.post(() -> editHost(activeHost));
         main.post(this::syncHud);
     }
 
@@ -123,32 +126,152 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         if (absorbProvisioning(intent)) {
-            api = new DeckApi(prefs.getString("url", DEFAULT_URL), prefs.getString("token", ""));
-            showToast("Deck settings updated");
-            poller.execute(this::pollState);
+            activateHost(activeHost, true);
         }
         if ("listen".equals(intent.getStringExtra("deckCommand"))) toggleListening();
     }
 
-    /** adb provisioning: am start -n app.herdrdeck/.MainActivity --es deckUrl … --es deckToken … */
+    /**
+     * adb provisioning, adds or updates a host and makes it active:
+     * am start -n app.herdrdeck/.MainActivity --es deckName work --es deckUrl https://… --es deckToken …
+     */
     private boolean absorbProvisioning(Intent intent) {
         if (intent == null) return false;
         String url = intent.getStringExtra("deckUrl");
         String token = intent.getStringExtra("deckToken");
-        if (url == null && token == null) return false;
-        SharedPreferences.Editor editor = prefs.edit();
-        if (url != null && url.startsWith("https://")) editor.putString("url", url.trim());
-        if (token != null && token.trim().length() >= 24) editor.putString("token", token.trim());
-        editor.apply();
+        String name = intent.getStringExtra("deckName");
         intent.removeExtra("deckToken");
         intent.removeExtra("deckUrl");
+        intent.removeExtra("deckName");
+        if (url == null || url.trim().isEmpty()) return false;
+        activeHost = HostProfile.upsert(hosts, name, url, token);
+        saveHosts();
         return true;
+    }
+
+    private void loadHosts() {
+        hosts = HostProfile.fromJson(prefs.getString("hosts", ""));
+        String legacyUrl = prefs.getString("url", "");
+        if (hosts.isEmpty() && !legacyUrl.isEmpty()) {
+            HostProfile.upsert(hosts, null, legacyUrl, prefs.getString("token", ""));
+            prefs.edit().remove("url").remove("token").apply();
+        }
+        activeHost = HostProfile.find(hosts, prefs.getString("activeHost", ""));
+        if (activeHost == null && !hosts.isEmpty()) activeHost = hosts.get(0);
+        String legacyTab = prefs.getString("selectedTab", null);
+        if (legacyTab != null && activeHost != null) {
+            prefs.edit().putString("selectedTab:" + activeHost.id, legacyTab).remove("selectedTab").apply();
+        }
+        saveHosts();
+    }
+
+    private void saveHosts() {
+        prefs.edit()
+                .putString("hosts", HostProfile.toJson(hosts))
+                .putString("activeHost", activeHost == null ? "" : activeHost.id)
+                .apply();
+    }
+
+    /** Point every poller at a host; per-host tab selection is remembered. */
+    private void activateHost(HostProfile host, boolean announce) {
+        activeHost = host;
+        saveHosts();
+        api = host == null ? new DeckApi("", "") : new DeckApi(host.url, host.token);
+        tabs = new ArrayList<>();
+        lastStatus.clear();
+        output = "";
+        scrollBack = 0;
+        connected = false;
+        selectedTabId = host == null ? null : prefs.getString("selectedTab:" + host.id, null);
+        if (outputView != null) outputView.setText("");
+        if (hostButton != null) hostButton.setText((host == null ? "no host" : host.name) + " ▾");
+        if (outputView != null) {
+            renderTabs();
+            renderHud();
+        }
+        if (announce && host != null) {
+            showToast("Host: " + host.name);
+            speak(host.name);
+        }
+        poller.execute(this::pollState);
+    }
+
+    private void cycleHost(int delta) {
+        if (hosts.size() < 2) {
+            showHostPicker();
+            return;
+        }
+        int index = Math.max(0, hosts.indexOf(activeHost));
+        activateHost(hosts.get(((index + delta) % hosts.size() + hosts.size()) % hosts.size()), true);
+    }
+
+    private void showHostPicker() {
+        String[] items = new String[hosts.size() + 1];
+        for (int i = 0; i < hosts.size(); i++) {
+            HostProfile h = hosts.get(i);
+            items[i] = (h == activeHost ? "● " : "   ") + h.name + "   " + h.url.replace("https://", "");
+        }
+        items[hosts.size()] = "+ Add host";
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("Hosts")
+                .setItems(items, (d, which) -> {
+                    if (which == hosts.size()) editHost(null);
+                    else activateHost(hosts.get(which), true);
+                })
+                .setNeutralButton("Edit current", (d, w) -> editHost(activeHost))
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
+    private void editHost(HostProfile existing) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(18), dp(8), dp(18), dp(8));
+        EditText name = field("Name (e.g. cyber, mac-mini)", existing == null ? "" : existing.name, false);
+        EditText url = field("https://host.tailnet.ts.net:28742", existing == null ? "" : existing.url, false);
+        EditText token = field(existing == null ? "Access token" : "Access token (blank = keep)", "", true);
+        box.addView(name);
+        box.addView(url);
+        box.addView(token);
+        AlertDialog.Builder builder = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle(existing == null ? "Add host" : "Edit " + existing.name)
+                .setView(box)
+                .setPositiveButton("Save & use", (d, w) -> {
+                    String u = url.getText().toString();
+                    if (HostProfile.normalizeUrl(u).isEmpty()) {
+                        showToast("URL required");
+                        return;
+                    }
+                    HostProfile saved;
+                    if (existing != null) {
+                        saved = existing.withChanges(name.getText().toString(), u, token.getText().toString());
+                        hosts.set(hosts.indexOf(existing), saved);
+                    } else {
+                        saved = HostProfile.upsert(hosts, name.getText().toString(), u, token.getText().toString());
+                    }
+                    if (!saved.valid()) showToast("Needs an https:// URL and a token of 24+ characters");
+                    activateHost(saved, true);
+                })
+                .setNegativeButton("Cancel", null);
+        if (existing != null) {
+            builder.setNeutralButton("Delete", (d, w) -> {
+                hosts.remove(existing);
+                activateHost(hosts.isEmpty() ? null : hosts.get(0), true);
+            });
+        }
+        builder.show();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         resumed = true;
+        // Another app's Presentation may have covered the glasses while we were
+        // in the background; re-creating ours brings it back to the front.
+        if (hud != null && pausedOnce) {
+            hud.dismiss();
+            hud = null;
+        }
         if (hud == null && prefs.getBoolean("hud", true)) syncHud();
         poller.execute(this::pollOutput);
     }
@@ -156,6 +279,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         resumed = false;
+        pausedOnce = true;
         super.onPause();
     }
 
@@ -197,6 +321,12 @@ public class MainActivity extends Activity {
         headerText.addView(headerName);
         headerText.addView(headerMeta);
         top.addView(headerText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        hostButton = smallButton("host ▾", v -> showHostPicker());
+        hostButton.setOnLongClickListener(v -> {
+            cycleHost(1);
+            return true;
+        });
+        top.addView(hostButton);
         hudButton = smallButton("HUD", v -> toggleHud());
         top.addView(hudButton);
         top.addView(smallButton("A−", v -> adjustFont(-0.1f)));
@@ -311,6 +441,8 @@ public class MainActivity extends Activity {
         HudPresentation.Frame f = new HudPresentation.Frame();
         f.tabs = tabs;
         f.selectedTabId = selectedTabId;
+        f.hostName = activeHost == null ? "" : activeHost.name;
+        f.hostCount = hosts.size();
         f.output = output;
         f.heard = heard;
         f.listening = listening;
@@ -334,11 +466,15 @@ public class MainActivity extends Activity {
 
     private void pollState() {
         if (!api.configured()) return;
+        DeckApi current = api;
         try {
-            List<DeckTab> next = api.state();
-            main.post(() -> applyState(next, true));
+            List<DeckTab> next = current.state();
+            main.post(() -> {
+                if (current == api) applyState(next, true);
+            });
         } catch (Exception e) {
             main.post(() -> {
+                if (current != api) return;
                 boolean wasConnected = connected;
                 connected = false;
                 if (wasConnected || e instanceof DeckApi.ApiException) showToast(errorText(e));
@@ -397,7 +533,7 @@ public class MainActivity extends Activity {
 
     private void select(String tabId) {
         selectedTabId = tabId;
-        prefs.edit().putString("selectedTab", tabId).apply();
+        if (activeHost != null) prefs.edit().putString("selectedTab:" + activeHost.id, tabId).apply();
         output = "";
         scrollBack = 0;
         outputView.setText("");
@@ -486,6 +622,11 @@ public class MainActivity extends Activity {
     private void handleUtterance(String raw) {
         VoiceGrammar.Command c = VoiceGrammar.parse(raw);
         switch (c.kind) {
+            case HOST: {
+                HostProfile h = HostProfile.find(hosts, c.target);
+                if (h != null) activateHost(h, true); else speak("no host " + c.target);
+                break;
+            }
             case SWITCH: {
                 DeckTab t = DeckTab.find(tabs, c.target);
                 if (t != null) { select(t.tabId); speak(t.label); } else speak("no tab " + c.target);
@@ -614,7 +755,7 @@ public class MainActivity extends Activity {
     }
 
     private final RecognitionListener listener = new RecognitionListener() {
-        @Override public void onReadyForSpeech(Bundle params) {}
+        @Override public void onReadyForSpeech(Bundle params) { android.util.Log.i("HerdrDeck", "ready for speech"); }
         @Override public void onBeginningOfSpeech() {}
         @Override public void onRmsChanged(float rmsdB) {}
         @Override public void onBufferReceived(byte[] buffer) {}
@@ -623,9 +764,13 @@ public class MainActivity extends Activity {
 
         @Override
         public void onError(int error) {
+            android.util.Log.i("HerdrDeck", "recognizer error " + error);
             stopListeningUi();
-            if (error != SpeechRecognizer.ERROR_NO_MATCH && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT
-                    && error != SpeechRecognizer.ERROR_CLIENT) {
+            if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                showToast("Didn't catch that");
+            } else if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || error == SpeechRecognizer.ERROR_AUDIO) {
+                showToast("Mic is in use by another app");
+            } else if (error != SpeechRecognizer.ERROR_CLIENT) {
                 showToast("Mic error " + error);
             }
         }
@@ -716,6 +861,7 @@ public class MainActivity extends Activity {
         public void onReceive(Context context, Intent intent) {
             String event = intent.getStringExtra("event");
             String phase = intent.getStringExtra("phase");
+            android.util.Log.i("HerdrDeck", "touchbar " + event + " " + phase);
             if (event == null) return;
             long now = SystemClock.uptimeMillis();
             if (event.equals(lastTouchbarEvent) && now - lastTouchbarAt < 300) return;
@@ -742,6 +888,9 @@ public class MainActivity extends Activity {
         if (event.getAction() == KeyEvent.ACTION_DOWN) {
             int code = event.getKeyCode();
             if (event.isAltPressed() && code == KeyEvent.KEYCODE_M) { toggleListening(); return true; }
+            if (event.isAltPressed() && code == KeyEvent.KEYCODE_H) { showHostPicker(); return true; }
+            if (event.isAltPressed() && event.isShiftPressed() && code == KeyEvent.KEYCODE_DPAD_RIGHT) { cycleHost(1); return true; }
+            if (event.isAltPressed() && event.isShiftPressed() && code == KeyEvent.KEYCODE_DPAD_LEFT) { cycleHost(-1); return true; }
             if (event.isAltPressed() && code >= KeyEvent.KEYCODE_1 && code <= KeyEvent.KEYCODE_9) {
                 int i = code - KeyEvent.KEYCODE_1;
                 if (i < tabs.size()) select(tabs.get(i).tabId);
@@ -769,10 +918,8 @@ public class MainActivity extends Activity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(18), dp(8), dp(18), dp(8));
-        EditText url = field("Server URL", prefs.getString("url", DEFAULT_URL), false);
-        EditText token = field("Access token", prefs.getString("token", ""), true);
-        box.addView(url);
-        box.addView(token);
+        Button hostsButton = smallButton("Hosts (" + hosts.size() + ")…", v -> showHostPicker());
+        box.addView(hostsButton);
         CheckBox speakBox = check("Speak when agents finish or need approval", prefs.getBoolean("speak", true));
         CheckBox autoSend = check("Send dictation immediately", prefs.getBoolean("autoSend", false));
         box.addView(speakBox);
@@ -811,13 +958,9 @@ public class MainActivity extends Activity {
                 .setView(scroll)
                 .setPositiveButton("Save", (d, w) -> {
                     prefs.edit()
-                            .putString("url", url.getText().toString().trim())
-                            .putString("token", token.getText().toString().trim())
                             .putBoolean("speak", speakBox.isChecked())
                             .putBoolean("autoSend", autoSend.isChecked())
                             .apply();
-                    api = new DeckApi(prefs.getString("url", DEFAULT_URL), prefs.getString("token", ""));
-                    poller.execute(this::pollState);
                 })
                 .setNeutralButton("Start session", (d, w) -> createSession(
                         String.valueOf(kind.getSelectedItem()), newLabel.getText().toString(), cwd.getText().toString()))
@@ -829,7 +972,7 @@ public class MainActivity extends Activity {
 
     private String errorText(Exception e) {
         if (e instanceof DeckApi.ApiException && ((DeckApi.ApiException) e).status == 401) {
-            return "Token rejected — open ⚙ settings";
+            return "Token rejected by " + (activeHost == null ? "host" : activeHost.name) + ": tap the host button, then Edit current";
         }
         String m = e.getMessage();
         return m == null ? e.getClass().getSimpleName() : m.length() > 160 ? m.substring(0, 160) : m;

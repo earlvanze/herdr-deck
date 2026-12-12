@@ -11,7 +11,7 @@ import java.util.regex.Pattern;
  * command is dictation for the selected agent.
  */
 final class VoiceGrammar {
-    enum Kind { SWITCH, TELL, PRESS, NEW_SESSION, STATUS, READ_BACK, NEXT_TAB, PREVIOUS_TAB, HUD_BIGGER, HUD_SMALLER, DICTATE }
+    enum Kind { HOST, SWITCH, TELL, PRESS, NEW_SESSION, STATUS, READ_BACK, NEXT_TAB, PREVIOUS_TAB, HUD_BIGGER, HUD_SMALLER, DICTATE }
 
     static final class Command {
         final Kind kind;
@@ -51,6 +51,8 @@ final class VoiceGrammar {
         SPOKEN_KEYS.put("option three", "3");
     }
 
+    private static final Pattern HOST = Pattern.compile(
+            "^(?:switch (?:to )?host(?: to)?|use host|connect to|change host to|host) (.+)$");
     private static final Pattern SWITCH = Pattern.compile("^(?:switch to|open|go to|show) (.+)$");
     private static final Pattern TELL = Pattern.compile("^(?:tell|ask|send to) ([\\w -]+?)(?: to|,|:)\\s+(.+)$",
             Pattern.CASE_INSENSITIVE);
@@ -63,6 +65,7 @@ final class VoiceGrammar {
         String text = raw == null ? "" : raw.trim();
         String lower = text.toLowerCase(Locale.US).replaceAll("[.!?]+$", "").trim();
         Matcher m;
+        if ((m = HOST.matcher(lower)).matches()) return new Command(Kind.HOST, m.group(1).trim(), null);
         if ((m = SWITCH.matcher(lower)).matches()) return new Command(Kind.SWITCH, m.group(1).trim(), null);
         if ((m = TELL.matcher(text.replaceAll("[.!?]+$", ""))).matches()) {
             return new Command(Kind.TELL, m.group(1).trim(), m.group(2).trim());

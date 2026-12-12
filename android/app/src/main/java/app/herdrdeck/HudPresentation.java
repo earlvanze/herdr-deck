@@ -25,6 +25,8 @@ final class HudPresentation extends Presentation {
     static final class Frame {
         List<DeckTab> tabs = new ArrayList<>();
         String selectedTabId;
+        String hostName = "";
+        int hostCount = 1;
         String output = "";
         String heard = "";
         String toast = "";
@@ -208,12 +210,23 @@ final class HudPresentation extends Presentation {
                 line = frame.toast;
             } else if (!frame.connected) {
                 sans.setColor(AMBER);
-                line = "Reconnecting to herdr deck…";
+                line = "Reconnecting to " + (frame.hostName.isEmpty() ? "herdr deck" : frame.hostName) + "…";
             } else {
                 sans.setColor(MUTED);
                 line = "Tap touchbar or mic to talk  ·  “switch to …”  ·  “tell … to …”  ·  “press enter”";
             }
-            canvas.drawText(ellipsize(line, footer.width() - unit * 2f, sans),
+            float hostW = 0f;
+            if (!frame.hostName.isEmpty()) {
+                String host = frame.hostCount > 1 ? "⇄ " + frame.hostName : frame.hostName;
+                sans.setTextSize(unit * 1.0f * frame.fontScale);
+                int lineColor = sans.getColor();
+                sans.setColor(MUTED);
+                hostW = sans.measureText(host) + unit * 1.5f;
+                canvas.drawText(host, footer.right - hostW + unit * 1.5f, cy + sans.getTextSize() * 0.35f, sans);
+                sans.setColor(lineColor);
+                sans.setTextSize(unit * 1.1f * frame.fontScale);
+            }
+            canvas.drawText(ellipsize(line, footer.width() - unit * 2f - hostW, sans),
                     footer.left + unit * 1.8f, cy + sans.getTextSize() * 0.35f, sans);
         }
 

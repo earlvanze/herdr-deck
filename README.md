@@ -58,6 +58,7 @@ The same grammar works in the web app and the Android app:
 
 | Say | Does |
 |---|---|
+| `switch host to <name>` / `connect to <name>` | change host (Android) |
 | `switch to <tab>` / `open <tab>` | select a tab (matches label, agent name, prefix or title) |
 | `tell <tab> to <message>` | prompt that tab without switching |
 | `press enter / escape / interrupt / up / down / tab / shift tab / yes / no / one / two / three` | send keys (approvals, menus, Ctrl-C) |
@@ -81,7 +82,13 @@ adb shell am start -n app.herdrdeck/.MainActivity \
   --es deckUrl https://<host>.<tailnet>.ts.net:28742 --es deckToken "$HERDR_DECK_TOKEN"
 ```
 
-Or type the URL and token under ⚙ settings.
+Or tap the host button (top right) → **+ Add host**. You can save several hosts, one per
+machine running herdr-deck. Each host remembers which tab you had selected.
+
+- **Switch hosts:** tap the host button and pick one. Long-press the host button to jump to the next host.
+- **Keyboard:** Alt+H opens the host list, and Alt+Shift+←/→ cycles through hosts.
+- **Voice:** say "switch host to *name*" or "connect to *name*".
+- **adb:** re-run the `am start` command above with `--es deckName <name>` to add or update a host.
 
 **Phone (controller):** tab chips with live status, a selectable terminal view, a key strip
 (Enter, Esc, Ctrl-C, arrows, Tab, Shift-Tab, 1/2/3, y/n), the composer and a large mic button.

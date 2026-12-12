@@ -43,4 +43,12 @@ public class VoiceGrammarTest {
         assertEquals(VoiceGrammar.Kind.DICTATE, c.kind);
         assertEquals("run the tests and summarize failures", c.text);
     }
+
+    @Test
+    public void parsesHostSwitching() {
+        assertEquals(VoiceGrammar.Kind.HOST, VoiceGrammar.parse("switch host to mac mini").kind);
+        assertEquals("mac mini", VoiceGrammar.parse("switch to host mac mini").target);
+        assertEquals("cyber", VoiceGrammar.parse("connect to cyber").target);
+        assertEquals(VoiceGrammar.Kind.SWITCH, VoiceGrammar.parse("switch to lofty").kind);
+    }
 }
